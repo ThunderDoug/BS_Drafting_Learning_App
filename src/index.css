@@ -1,0 +1,72 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Barlow Condensed", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #0B0F17;
+  --color-surface: #111826;
+  --color-surface-raised: #172033;
+  --color-border-hairline: #233044;
+  --color-accent: #E5A93C;
+  --color-accent-hover: #F0BC56;
+  --color-team-blue: #3B82F6;
+  --color-team-red: #EF4444;
+  --color-ink: #E6ECF5;
+  --color-ink-muted: #93A4BD;
+}
+
+@layer base {
+  html {
+    background-color: #0B0F17;
+    color: #E6ECF5;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  /* Optical compensation for light text on dark slate */
+  body {
+    letter-spacing: 0.008em;
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  button, a, select, input, textarea {
+    outline-color: #E5A93C;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Clean dark scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0B0F17;
+}
+::-webkit-scrollbar-thumb {
+  background: #233044;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334663;
+}
