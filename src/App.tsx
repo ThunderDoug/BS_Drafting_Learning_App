@@ -4,6 +4,7 @@ import {
   AppView,
   ChallengeAttempt,
   DifficultyLevel,
+  LaneAssignments,
   PlayerProgress,
   SavedDraft,
 } from './types/domain';
@@ -31,6 +32,7 @@ interface AnalysisSeed {
   redPicks: string[];
   bansBlue?: string[];
   bansRed?: string[];
+  laneAssignments?: LaneAssignments;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -202,7 +204,7 @@ export function App() {
         {view === 'challenges' && <ChallengesView onRecordAttempt={handleRecordAttempt} />}
         {view === 'analysis' && (
           <AnalysisView
-            key={analysisSeed ? `${analysisSeed.mapId}-${analysisSeed.bluePicks.join(',')}-${analysisSeed.redPicks.join(',')}` : 'default'}
+            key={analysisSeed ? `${analysisSeed.mapId}-${analysisSeed.bluePicks.join(',')}-${analysisSeed.redPicks.join(',')}-${JSON.stringify(analysisSeed.laneAssignments ?? {})}` : 'default'}
             initialDraft={analysisSeed}
           />
         )}
@@ -219,6 +221,7 @@ export function App() {
                 redPicks: draft.redPicks,
                 bansBlue: draft.bansBlue,
                 bansRed: draft.bansRed,
+                laneAssignments: draft.laneAssignments,
               })
             }
             onDeleteDraft={handleDeleteDraft}

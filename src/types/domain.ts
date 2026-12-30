@@ -33,6 +33,30 @@ export type TopicId =
 export type RangeBand = 'short' | 'medium' | 'long' | 'very-long';
 export type RatingLevel = 1 | 2 | 3 | 4 | 5;
 export type TeamSide = 'blue' | 'red';
+export type LaneId = 'left' | 'mid' | 'right';
+
+/**
+ * Explicit lane assignments, keyed by team and lane. Pick arrays deliberately
+ * remain in draft order and are never used as a lane-assignment fallback.
+ */
+export type LaneAssignments = Record<TeamSide, Partial<Record<LaneId, string>>>;
+
+export type ConfidenceLevel = 'low' | 'moderate' | 'high';
+
+export interface ScoreFactor {
+  label: string;
+  blueContribution: number;
+  redContribution: number;
+  effect: 'positive' | 'negative' | 'neutral' | 'mixed';
+  explanation: string;
+}
+
+export interface LaneScoreFactor {
+  label: string;
+  contribution: number;
+  effect: 'positive' | 'negative' | 'neutral';
+  explanation: string;
+}
 
 export type MapTrait =
   | 'long-sightlines'
@@ -332,14 +356,47 @@ export interface DimensionEvaluation {
   blueScore: number;
   redScore: number;
   summary: string;
+  factors: ScoreFactor[];
+  missingInformation: string[];
+  confidence: ConfidenceLevel;
+  provisional?: boolean;
 }
 
 export interface LanePairing {
-  lane: 'Left Lane' | 'Mid Lane' | 'Right Lane';
+  lane: LaneId;
   blueId?: string;
   redId?: string;
   edge: 'blue' | 'red' | 'even';
+  /** Assessment from Blue's perspective; Red is the inverse. */
+  assessment: 'favorable' | 'unfavorable' | 'conditional' | 'unassigned';
   explanation: string;
+  factors: LaneScoreFactor[];
+  confidence: ConfidenceLevel;
+  provisional: boolean;
+}
+
+export interface SynergyEvaluation {
+  a: string;
+  b: string;
+  reason: string;
+  bestModes: GameModeId[];
+  conditions: string;
+  confidence: ConfidenceLevel;
+  mapRelevant: boolean;
+  contribution: number;
+}
+
+export interface CounterEvaluation {
+  winner: string;
+  winnerSide: TeamSide;
+  loser: string;
+  reason: string;
+  condition: string;
+  confidence: ConfidenceLevel;
+  kind: 'hard' | 'soft' | 'situational';
+  mapRelevant: boolean;
+  lane?: LaneId;
+  contribution: number;
 }
 
 export interface DraftEvaluation {
@@ -361,10 +418,12 @@ export interface DraftEvaluation {
   redWeaknesses: string[];
   blueWinConditions: string[];
   redWinConditions: string[];
-  blueSynergiesFound: { a: string; b: string; reason: string }[];
-  redSynergiesFound: { a: string; b: string; reason: string }[];
-  counterLinks: { winner: string; winnerSide: TeamSide; loser: string; reason: string }[];
+  blueSynergiesFound: SynergyEvaluation[];
+  redSynergiesFound: SynergyEvaluation[];
+  counterLinks: CounterEvaluation[];
   lanePairings: LanePairing[];
+  laneAssignmentsComplete: boolean;
+  analysisStatus: 'provisional' | 'complete';
   dataUncertaintyNote: string;
 }
 
@@ -391,6 +450,8 @@ export interface SavedDraft {
   bansRed: string[];
   bluePicks: string[];
   redPicks: string[];
+  /** Optional only for migration of version-1 drafts; new drafts always include it. */
+  laneAssignments?: LaneAssignments;
   notes?: string;
 }
 

@@ -1,14 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Undo2, Save, BarChart3, Check } from 'lucide-react';
 import { BRAWLERS_BY_ID } from '../data/brawlers';
 import { CLEAN_MAPS, MAPS_BY_ID } from '../data/maps';
 import { DRAFT_FORMATS, GAME_MODE_LIST, GAME_MODES } from '../data/taxonomy';
 import { evaluateDraft, explainSinglePick } from '../engine/draftEvaluator';
-import { GameModeId, PickExplanation, SavedDraft } from '../types/domain';
+import {
+  DraftAction,
+  deriveDraft,
+  getCurrentDraftStep,
+  isDraftComplete,
+  resetDraft,
+  selectDraftBrawler,
+  undoDraft,
+} from '../engine/draft';
+import { GameModeId, LaneAssignments, PickExplanation, SavedDraft } from '../types/domain';
 import { BrawlerPortrait } from '../components/BrawlerPortrait';
 import { BrawlerPicker } from '../components/BrawlerPickerModal';
 import { TacticalMapCanvas } from '../components/TacticalMapCanvas';
 import { FeedbackPanel } from '../components/FeedbackPanel';
+import { LaneAssignmentEditor } from '../components/LaneAssignmentEditor';
+import {
+  createEmptyLaneAssignments,
+  isLaneAssignmentComplete,
+  pruneLaneAssignments,
+} from '../engine/lanes';
 
 interface SimulatorViewProps {
   onSaveDraft: (draft: Omit<SavedDraft, 'id' | 'createdAt'>) => void;
@@ -18,12 +33,8 @@ interface SimulatorViewProps {
     redPicks: string[];
     bansBlue: string[];
     bansRed: string[];
+    laneAssignments?: LaneAssignments;
   }) => void;
-}
-
-interface DraftAction {
-  stepIndex: number;
-  brawlerId: string;
 }
 
 export const SimulatorView: React.FC<SimulatorViewProps> = ({
@@ -36,6 +47,8 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
   const [actions, setActions] = useState<DraftAction[]>([]);
   const [lastExplanation, setLastExplanation] = useState<PickExplanation | null>(null);
   const [saveToast, setSaveToast] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [laneAssignments, setLaneAssignments] = useState<LaneAssignments>(createEmptyLaneAssignments);
 
   const mapsForMode = useMemo(() => CLEAN_MAPS.filter((m) => m.modeId === modeId), [modeId]);
   const format = useMemo(
@@ -44,32 +57,31 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
   );
   const activeMap = MAPS_BY_ID[mapId] ?? mapsForMode[0] ?? CLEAN_MAPS[0];
 
-  const derived = useMemo(() => {
-    const bansBlue: string[] = [];
-    const bansRed: string[] = [];
-    const bluePicks: string[] = [];
-    const redPicks: string[] = [];
-    for (const a of actions) {
-      const step = format.steps[a.stepIndex];
-      if (!step) continue;
-      if (step.type === 'ban') {
-        if (step.side === 'blue') bansBlue.push(a.brawlerId);
-        else bansRed.push(a.brawlerId);
-      } else {
-        if (step.side === 'blue') bluePicks.push(a.brawlerId);
-        else redPicks.push(a.brawlerId);
-      }
-    }
-    return { bansBlue, bansRed, bluePicks, redPicks };
-  }, [actions, format]);
-
-  const currentStep = format.steps[actions.length] ?? null;
-  const isComplete = actions.length >= format.steps.length;
+  const derived = useMemo(() => deriveDraft(format, actions), [actions, format]);
+  const currentStep = getCurrentDraftStep(format, actions);
+  const isComplete = isDraftComplete(format, actions);
   const allUsedIds = useMemo(() => actions.map((a) => a.brawlerId), [actions]);
 
+  const activeLaneAssignments = useMemo(
+    () => pruneLaneAssignments(laneAssignments, derived.bluePicks, derived.redPicks),
+    [laneAssignments, derived.bluePicks, derived.redPicks]
+  );
+  const lanesComplete = isLaneAssignmentComplete(
+    activeLaneAssignments,
+    derived.bluePicks,
+    derived.redPicks
+  );
+
+  useEffect(() => {
+    setLaneAssignments((previous) => {
+      const next = pruneLaneAssignments(previous, derived.bluePicks, derived.redPicks);
+      return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+    });
+  }, [derived.bluePicks, derived.redPicks]);
+
   const liveEval = useMemo(
-    () => evaluateDraft(activeMap.id, derived.bluePicks, derived.redPicks),
-    [activeMap.id, derived.bluePicks, derived.redPicks]
+    () => evaluateDraft(activeMap.id, derived.bluePicks, derived.redPicks, activeLaneAssignments),
+    [activeMap.id, derived.bluePicks, derived.redPicks, activeLaneAssignments]
   );
 
   const handleModeChange = (nextMode: GameModeId) => {
@@ -77,25 +89,33 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
     const firstMap = CLEAN_MAPS.find((m) => m.modeId === nextMode);
     if (firstMap) setMapId(firstMap.id);
     setActions([]);
+    setLaneAssignments(createEmptyLaneAssignments());
     setLastExplanation(null);
   };
 
   const handleMapChange = (nextMapId: string) => {
     setMapId(nextMapId);
     setActions([]);
+    setLaneAssignments(createEmptyLaneAssignments());
     setLastExplanation(null);
   };
 
   const handleFormatChange = (nextFormatId: string) => {
     setFormatId(nextFormatId);
     setActions([]);
+    setLaneAssignments(createEmptyLaneAssignments());
     setLastExplanation(null);
   };
 
   const handleSelectBrawler = (brawlerId: string) => {
     if (!currentStep) return;
-    const nextAction: DraftAction = { stepIndex: actions.length, brawlerId };
-    const nextActions = [...actions, nextAction];
+    const selection = selectDraftBrawler(format, actions, brawlerId);
+    if (!selection.valid) {
+      setSelectionError(selection.error ?? 'This selection is not valid.');
+      return;
+    }
+    setSelectionError(null);
+    const nextActions = selection.actions;
     setActions(nextActions);
 
     if (currentStep.type === 'pick') {
@@ -131,12 +151,15 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
 
   const handleUndo = () => {
     if (!actions.length) return;
-    setActions((prev) => prev.slice(0, -1));
+    setActions((prev) => undoDraft(prev));
+    setSelectionError(null);
     setLastExplanation(null);
   };
 
   const handleReset = () => {
-    setActions([]);
+    setActions(resetDraft());
+    setLaneAssignments(createEmptyLaneAssignments());
+    setSelectionError(null);
     setLastExplanation(null);
   };
 
@@ -150,6 +173,7 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
       bansRed: derived.bansRed,
       bluePicks: derived.bluePicks,
       redPicks: derived.redPicks,
+      laneAssignments: activeLaneAssignments,
     });
     setSaveToast(true);
     window.setTimeout(() => setSaveToast(false), 2200);
@@ -203,6 +227,7 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                 redPicks: derived.redPicks,
                 bansBlue: derived.bansBlue,
                 bansRed: derived.bansRed,
+                laneAssignments: activeLaneAssignments,
               })
             }
             disabled={derived.bluePicks.length === 0 || derived.redPicks.length === 0}
@@ -260,6 +285,13 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
           </select>
         </label>
       </div>
+
+      <LaneAssignmentEditor
+        bluePicks={derived.bluePicks}
+        redPicks={derived.redPicks}
+        assignments={activeLaneAssignments}
+        onChange={setLaneAssignments}
+      />
 
       {/* Interactive Draft Timeline */}
       <div className="rounded-xl bg-[#111826] border border-[#233044] p-4 space-y-3 overflow-x-auto">
@@ -379,7 +411,12 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
         <div className="lg:col-span-4 flex flex-col justify-between gap-4">
           <TacticalMapCanvas mapId={activeMap.id} showLaneSelector />
           <div className="rounded-xl bg-[#111826] border border-[#233044] p-4 space-y-2.5 text-xs">
-            <div className="font-semibold text-[#E6ECF5]">Live Tactical Comparison</div>
+            <div className="font-semibold text-[#E6ECF5] flex items-center justify-between gap-2">
+              <span>Live Tactical Comparison</span>
+              <span className={`text-[10px] font-medium ${lanesComplete ? 'text-emerald-300' : 'text-amber-300'}`}>
+                {lanesComplete ? 'Lanes assigned' : 'Lane analysis provisional'}
+              </span>
+            </div>
             {[
               liveEval.mapSuitability,
               liveEval.teamComposition,
@@ -466,6 +503,12 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
         </div>
       </div>
 
+      {selectionError && (
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/25 px-4 py-3 text-sm text-rose-200">
+          {selectionError}
+        </div>
+      )}
+
       {/* Picker OR Complete State */}
       {!isComplete && currentStep ? (
         <BrawlerPicker
@@ -490,6 +533,7 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                 redPicks: derived.redPicks,
                 bansBlue: derived.bansBlue,
                 bansRed: derived.bansRed,
+                laneAssignments: activeLaneAssignments,
               })
             }
             className="px-5 py-2.5 rounded-lg bg-[#E5A93C] hover:bg-[#F0BC56] text-[#0B0F17] text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0"
