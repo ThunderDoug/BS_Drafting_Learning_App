@@ -149,7 +149,24 @@ export interface BrawlerProfile {
   flexibility: RatingLevel; // safe early-pick resilience
 }
 
-export interface Brawler {
+export interface ScopedEvidence {
+  source: string;
+  date: string;
+  scope: 'roster-identity' | 'kit-mechanics' | 'balance-change';
+  confidence: ConfidenceLevel;
+  status: 'verified' | 'conflicted';
+  note: string;
+}
+
+export interface BrawlerProvenance {
+  dataSource: string;
+  lastVerifiedAt: string | null;
+  confidenceLevel: ConfidenceLevel;
+  verificationStatus: 'verified' | 'unverified';
+}
+
+export interface Brawler extends BrawlerProvenance {
+  entryType: 'detailed';
   id: string;
   name: string;
   initials: string;
@@ -187,9 +204,42 @@ export interface Brawler {
       | 'target'
       | 'hexagon';
   };
-  dataConfidence: 'high' | 'moderate';
+  dataConfidence: ConfidenceLevel;
   dataNote: string;
 }
+
+/** A roster-name reference with unknown tactical values preserved explicitly. */
+export interface BrawlerReference extends BrawlerProvenance {
+  entryType: 'reference';
+  id: string;
+  name: string;
+  initials: string;
+  role: RoleId | null;
+  damageType: Brawler['damageType'] | null;
+  rangeBand: RangeBand | null;
+  attackShape: Brawler['attackShape'] | null;
+  bestModes: GameModeId[] | null;
+  viableModes: GameModeId[] | null;
+  favoredMapTraits: MapTrait[] | null;
+  vulnerableMapTraits: MapTrait[] | null;
+  profile: BrawlerProfile | null;
+  strengths: string[] | null;
+  weaknesses: string[] | null;
+  strongMatchups: MatchupNote[] | null;
+  weakMatchups: MatchupNote[] | null;
+  synergies: SynergyNote[] | null;
+  commonMistakes: string[] | null;
+  strategicNotes: string | null;
+  firstPickSafety: Brawler['firstPickSafety'] | null;
+  preferredLane: Brawler['preferredLane'] | null;
+  crest: Brawler['crest'] | null;
+  dataConfidence: ConfidenceLevel;
+  dataNote: string;
+  /** Scoped primary evidence does not make unknown tactical fields known. */
+  evidence?: ScopedEvidence[];
+}
+
+export type RosterDatabaseEntry = Brawler | BrawlerReference;
 
 export type DraftActionType = 'ban' | 'pick';
 
@@ -286,7 +336,8 @@ export type ChallengeType =
   | 'counter-opponent'
   | 'build-comp'
   | 'adapt-strategy'
-  | 'predict-outcome';
+  | 'predict-outcome'
+  | 'reasoning-exercise';
 
 export interface ChallengeOption {
   id: string;
@@ -297,6 +348,33 @@ export interface ChallengeOption {
   topicTags: TopicId[];
   mistakeTag?: string;
   feedback: StructuredFeedback;
+  /** Optional transparent rubric points used by reasoning exercises. */
+  rubricScores?: Record<string, number>;
+  assessmentNote?: string;
+}
+
+export interface ReasoningRubricCriterion {
+  id: string;
+  label: string;
+  description: string;
+  weight: number;
+}
+
+export interface ReasoningExercise {
+  id: string;
+  moduleId: string;
+  title: string;
+  difficulty: DifficultyLevel;
+  topics: TopicId[];
+  modeId: GameModeId;
+  mapId: string;
+  prompt: string;
+  context: string;
+  bluePicks: string[];
+  redPicks: string[];
+  bans: string[];
+  rubric: ReasoningRubricCriterion[];
+  options: ChallengeOption[];
 }
 
 export interface TrainingChallenge {
@@ -434,9 +512,20 @@ export interface ChallengeAttempt {
   difficulty: DifficultyLevel;
   topics: TopicId[];
   outcome: 'strong' | 'viable' | 'weak';
+  correctness: 'correct' | 'viable' | 'incorrect';
+  /** Null only for migrated records whose original answer was not stored. */
+  selectedAnswer: string | null;
+  selectedAnswerLabel: string | null;
+  explanation: StructuredFeedback | null;
+  explanationShown: string | null;
+  /** Stable idempotency key; a new intentional retry receives a new key. */
+  attemptKey: string;
+  stage: 1 | 2;
   mistakeTag?: string;
-  timestamp: string;
+  /** Null only when a legacy record did not contain a timestamp. */
+  timestamp: string | null;
   summary: string;
+  legacy?: boolean;
 }
 
 export interface SavedDraft {
@@ -455,13 +544,74 @@ export interface SavedDraft {
   notes?: string;
 }
 
+export interface LessonProgress {
+  /** Null means the event predates the schema or has not happened yet. */
+  openedAt: string | null;
+  lastOpenedAt: string | null;
+  completedAt: string | null;
+  knowledgeCheckCompletedAt: string | null;
+  understandingDemonstratedAt: string | null;
+  masteredAt: string | null;
+  lastReviewedAt: string | null;
+  reviewDueAt: string | null;
+  /** Migrated completion without a reliable completion timestamp. */
+  legacyCompleted?: boolean;
+}
+
+export interface KnowledgeCheckRecord {
+  id: string;
+  moduleId: string;
+  questionId: string;
+  topics: TopicId[];
+  selectedAnswer: string | null;
+  selectedAnswerLabel: string | null;
+  outcome: 'strong' | 'viable' | 'weak';
+  explanation: StructuredFeedback | null;
+  explanationShown: string | null;
+  attemptKey: string;
+  timestamp: string | null;
+  legacy?: boolean;
+}
+
+export interface ReviewHistoryEntry {
+  id: string;
+  moduleId: string;
+  topicId: TopicId;
+  score: number;
+  outcome: 'strong' | 'viable' | 'weak';
+  attemptedAt: string;
+  nextReviewAt: string;
+}
+
+export interface Milestone {
+  id: string;
+  label: string;
+  earnedAt: string;
+}
+
+export interface ProgressHistoryEntry {
+  id: string;
+  type: 'lesson-opened' | 'lesson-completed' | 'knowledge-check' | 'understanding-demonstrated' | 'review-completed' | 'mastery-earned';
+  moduleId?: string;
+  topicId?: TopicId;
+  timestamp: string;
+  detail: string;
+}
+
 export interface PlayerProgress {
+  /** Storage schema version; migration preserves existing progress. */
   version: number;
   preferredDifficulty: DifficultyLevel;
   completedModuleIds: string[];
+  /** Legacy aggregate retained only for backwards-compatible saved data. */
   moduleQuizScores: Record<string, Record<string, 'strong' | 'viable' | 'weak'>>;
+  lessonProgress: Record<string, LessonProgress>;
+  knowledgeChecks: KnowledgeCheckRecord[];
   attempts: ChallengeAttempt[];
   savedDrafts: SavedDraft[];
+  reviewHistory: ReviewHistoryEntry[];
+  milestones: Milestone[];
+  history: ProgressHistoryEntry[];
   lastVisitedView?: string;
 }
 
@@ -472,4 +622,5 @@ export type AppView =
   | 'challenges'
   | 'analysis'
   | 'encyclopedia'
+  | 'reasoning'
   | 'dashboard';

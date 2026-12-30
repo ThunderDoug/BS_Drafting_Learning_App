@@ -441,7 +441,7 @@ function collectCounterLinks(
       winnerSide,
       loser: loserId,
       reason: note.reason,
-      condition: `${note.condition}${sameLane ? ` Assigned to the same ${winnerLane} lane.` : ' Lane rotation or separate-lane play is required; no universal counter is assumed.'}`,
+      condition: `${note.condition} Map context: ${map.traits.join(', ') || 'unknown'}. Range context: ${winner.name} ${winner.profile.range}/5 vs ${loser.name} ${loser.profile.range}/5; mobility ${winner.profile.mobility}/5 vs ${loser.profile.mobility}/5. ${sameLane ? `Assigned to the same ${winnerLane} lane.` : 'Lane rotation or separate-lane play is required; no universal counter is assumed.'}`,
       confidence: note.confidence === 'established' ? 'moderate' : 'low',
       kind,
       mapRelevant,
@@ -687,7 +687,7 @@ function buildWinConditions(
   } else if (map.modeId === 'knockout' || map.modeId === 'bounty') {
     conds.push('Avoiding careless early eliminations lets range and utility synergies dictate the late-round pace.');
   }
-  if (!conds.length) conds.push(`${label} wins through disciplined lane assignments, clean pinch timing, and preserving core objective tools.`);
+  if (!conds.length) conds.push(`${label} may win through disciplined lane assignments, clean pinch timing, and preserving core objective tools.`);
   return conds.slice(0, 3);
 }
 
@@ -698,9 +698,9 @@ export function evaluateDraft(
   laneAssignments?: LaneAssignments
 ): DraftEvaluation {
   const map = MAPS_BY_ID[mapId] ?? CLEAN_MAPS[0];
-  const blueB = blueIds.map((id) => BRAWLERS_BY_ID[id]).filter(Boolean);
-  const redB = redIds.map((id) => BRAWLERS_BY_ID[id]).filter(Boolean);
-  const lanesComplete = isLaneAssignmentComplete(laneAssignments, blueIds, redIds);
+  const unknownBrawlerIds = [...blueIds, ...redIds].filter((id) => !BRAWLERS_BY_ID[id]);
+  const lanesComplete =
+    unknownBrawlerIds.length === 0 && isLaneAssignmentComplete(laneAssignments, blueIds, redIds);
   const laneResult = evaluateLanes(blueIds, redIds, map, laneAssignments, lanesComplete);
   const counterLinks = collectCounterLinks(blueIds, redIds, map, laneAssignments);
   const blueSyn = findTeamSynergies(blueIds, map);
@@ -749,6 +749,9 @@ export function evaluateDraft(
       ? 'Lane analysis uses explicit assignments; execution, Gadgets, Star Powers, Hypercharges, and balance updates can change outcomes.'
       : 'Lane analysis is provisional because explicit left/mid/right assignments are incomplete. Pick order was not used.',
     'Unknown or unverified profiles are not guessed; missing information is listed with each dimension.',
+    ...(unknownBrawlerIds.length
+      ? [`Unknown Brawler IDs (${unknownBrawlerIds.join(', ')}) are excluded from profile scoring and make the analysis provisional.`]
+      : []),
   ].join(' ');
 
   return {

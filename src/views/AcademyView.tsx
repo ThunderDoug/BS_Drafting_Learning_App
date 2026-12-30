@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ChevronRight, ArrowLeft, BookOpen, Clock } from 'lucide-react';
 import { LEARNING_MODULES } from '../data/modules';
 import { DIFFICULTY_META, GAME_MODES, TOPIC_LABELS } from '../data/taxonomy';
@@ -7,23 +7,37 @@ import { BrawlerPortrait } from '../components/BrawlerPortrait';
 import { TacticalMapCanvas } from '../components/TacticalMapCanvas';
 import { ModuleDiagram } from '../components/ModuleDiagram';
 import { FeedbackPanel } from '../components/FeedbackPanel';
+import { KnowledgeCheckInput, getLearningStatus, isLessonCompleted } from '../engine/storage';
 
 interface AcademyViewProps {
   progress: PlayerProgress;
   initialModuleId?: string | null;
+  onOpenModule: (moduleId: string) => void;
   onCompleteModule: (moduleId: string) => void;
-  onRecordQuiz: (moduleId: string, questionId: string, outcome: 'strong' | 'viable' | 'weak') => void;
+  onRecordKnowledgeCheck: (input: KnowledgeCheckInput) => void;
+  onOpenReasoningLab: (moduleId: string) => void;
+}
+
+function makeQuizAttemptKey(moduleId: string, questionId: string, answerId: string): string {
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${moduleId}:${questionId}:${answerId}:${random}`;
 }
 
 export const AcademyView: React.FC<AcademyViewProps> = ({
   progress,
   initialModuleId,
+  onOpenModule,
   onCompleteModule,
-  onRecordQuiz,
+  onRecordKnowledgeCheck,
+  onOpenReasoningLab,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(initialModuleId ?? null);
   const [difficultyFilter, setDifficultyFilter] = useState<DifficultyLevel | 'all'>('all');
-  const [quizFeedback, setQuizFeedback] = useState<Record<string, StructuredFeedback>>({});
+  const [quizFeedback, setQuizFeedback] = useState<Record<string, StructuredFeedback | undefined>>({});
+  const [quizSubmitted, setQuizSubmitted] = useState<Record<string, boolean>>({});
+  const quizLocks = useRef<Record<string, boolean>>({});
   const [selectedOption, setSelectedOption] = useState<Record<string, string>>({});
   const [revealScenario, setRevealScenario] = useState<Record<string, boolean>>({});
 
@@ -32,13 +46,22 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
     [selectedId]
   );
 
+  useEffect(() => {
+    if (activeModule) onOpenModule(activeModule.id);
+    // Opening is an event; the callback identity is intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeModule?.id]);
+
   const visibleModules = useMemo(() => {
     if (difficultyFilter === 'all') return LEARNING_MODULES;
     return LEARNING_MODULES.filter((m) => m.difficulty === difficultyFilter);
   }, [difficultyFilter]);
 
+  const completedCount = LEARNING_MODULES.filter((module) => isLessonCompleted(progress, module.id)).length;
+
   if (activeModule) {
-    const isCompleted = progress.completedModuleIds.includes(activeModule.id);
+    const learningStatus = getLearningStatus(progress, activeModule.id);
+    const isCompleted = learningStatus.completed;
     const nextModule = LEARNING_MODULES.find((m) => m.number === activeModule.number + 1);
     const scenarioMode = GAME_MODES[activeModule.realisticScenario.modeId];
 
@@ -73,6 +96,17 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
             {activeModule.corePrinciple}
           </div>
         </header>
+
+        <section className="rounded-xl bg-[#111826] border border-[#233044] p-4" aria-label="Learning progress stages">
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+            <span className={learningStatus.opened ? 'text-emerald-300' : 'text-[#93A4BD]'}>Opened: {learningStatus.opened ? 'yes' : 'no'}</span>
+            <span className={learningStatus.completed ? 'text-emerald-300' : 'text-[#93A4BD]'}>Lesson completed: {learningStatus.completed ? 'yes' : 'no'}</span>
+            <span className={learningStatus.knowledgeCheckCompleted ? 'text-sky-300' : 'text-[#93A4BD]'}>Knowledge check: {learningStatus.knowledgeCheckCompleted ? 'recorded' : 'not recorded'}</span>
+            <span className={learningStatus.understandingDemonstrated ? 'text-emerald-300' : 'text-[#93A4BD]'}>Understanding: {learningStatus.understandingDemonstrated ? 'demonstrated' : 'not yet'}</span>
+            <span className={learningStatus.mastered ? 'text-emerald-300' : 'text-[#93A4BD]'}>Mastery: {learningStatus.mastered ? 'earned' : 'not yet'}</span>
+          </div>
+          <p className="text-[11px] text-[#7588A3] mt-2">These stages are independent. Opening or completing a lesson does not prove understanding or mastery.</p>
+        </section>
 
         {/* Lesson sections */}
         <div className="space-y-6">
@@ -177,12 +211,41 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           </div>
         </section>
 
+        <section className="rounded-xl border border-[#E5A93C]/30 bg-[#E5A93C]/5 p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#F8FAFC]">Demonstrate Strategic Understanding</h2>
+            <p className="text-xs text-[#93A4BD] mt-1">Complete a rubric-based reasoning exercise. A knowledge check alone does not establish mastery.</p>
+          </div>
+          <button type="button" onClick={() => onOpenReasoningLab(activeModule.id)} className="px-4 py-2 rounded-lg bg-[#E5A93C] hover:bg-[#F0BC56] text-[#0B0F17] text-xs font-semibold cursor-pointer">
+            Open Reasoning Lab
+          </button>
+        </section>
+
         {/* Knowledge Checks */}
         <section className="space-y-4">
           <h2 className="font-display text-2xl font-semibold text-[#E6ECF5]">Knowledge Check</h2>
           {activeModule.knowledgeChecks.map((q) => {
             const picked = selectedOption[q.id];
             const fb = quizFeedback[q.id];
+            const submitted = Boolean(quizSubmitted[q.id]);
+            const submitQuiz = () => {
+              const option = q.options.find((item) => item.id === picked);
+              if (!option || submitted || quizLocks.current[q.id]) return;
+              quizLocks.current[q.id] = true;
+              onRecordKnowledgeCheck({
+                moduleId: activeModule.id,
+                questionId: q.id,
+                topics: [q.topic],
+                selectedAnswer: option.id,
+                selectedAnswerLabel: option.label,
+                outcome: option.outcome,
+                explanation: option.feedback,
+                explanationShown: option.feedback.generalLesson,
+                attemptKey: makeQuizAttemptKey(activeModule.id, q.id, option.id),
+              });
+              setQuizFeedback((prev) => ({ ...prev, [q.id]: option.feedback }));
+              setQuizSubmitted((prev) => ({ ...prev, [q.id]: true }));
+            };
             return (
               <div key={q.id} className="rounded-xl bg-[#111826] border border-[#233044] p-5 space-y-4">
                 <p className="text-sm font-medium text-[#E6ECF5] leading-relaxed">{q.prompt}</p>
@@ -193,12 +256,11 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                       <button
                         key={opt.id}
                         type="button"
+                        disabled={submitted}
                         onClick={() => {
-                          setSelectedOption((prev) => ({ ...prev, [q.id]: opt.id }));
-                          setQuizFeedback((prev) => ({ ...prev, [q.id]: opt.feedback }));
-                          onRecordQuiz(activeModule.id, q.id, opt.outcome);
+                          if (!submitted) setSelectedOption((prev) => ({ ...prev, [q.id]: opt.id }));
                         }}
-                        className={`w-full text-left px-4 py-3 rounded-lg border text-sm transition-colors cursor-pointer ${
+                        className={`w-full text-left px-4 py-3 rounded-lg border text-sm transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-80 ${
                           active
                             ? 'bg-[#E5A93C]/12 border-[#E5A93C] text-[#F8FAFC]'
                             : 'bg-[#0D1320] border-[#233044] text-[#C7D2E3] hover:border-[#415678] hover:text-[#F8FAFC]'
@@ -209,7 +271,26 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                     );
                   })}
                 </div>
-                {fb && <FeedbackPanel feedback={fb} title="Knowledge Check Debrief" />}
+                {picked && !submitted && (
+                  <button type="button" onClick={submitQuiz} className="px-4 py-2 rounded-lg bg-[#E5A93C] hover:bg-[#F0BC56] text-[#0B0F17] text-xs font-semibold cursor-pointer">
+                    Submit Knowledge Check
+                  </button>
+                )}
+                {submitted && fb && <FeedbackPanel feedback={fb} title="Knowledge Check Debrief" />}
+                {submitted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedOption((prev) => ({ ...prev, [q.id]: '' }));
+                      setQuizFeedback((prev) => ({ ...prev, [q.id]: undefined }));
+                      setQuizSubmitted((prev) => ({ ...prev, [q.id]: false }));
+                      quizLocks.current[q.id] = false;
+                    }}
+                    className="text-xs text-[#93A4BD] hover:text-[#E6ECF5] cursor-pointer"
+                  >
+                    Retry knowledge check (new attempt)
+                  </button>
+                )}
               </div>
             );
           })}
@@ -227,7 +308,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
             }`}
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>{isCompleted ? 'Module Completed' : 'Mark Module Complete'}</span>
+            <span>{isCompleted ? 'Lesson Completed (not mastery)' : 'Mark Lesson Complete (not mastery)'}</span>
           </button>
 
           {nextModule && (
@@ -260,7 +341,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           </p>
         </div>
         <div className="text-sm text-[#C7D2E3] tabular-nums shrink-0">
-          {progress.completedModuleIds.length} / {LEARNING_MODULES.length} completed
+          {completedCount} / {LEARNING_MODULES.length} completed
         </div>
       </div>
 
@@ -269,7 +350,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
         <div
           className="h-full bg-[#E5A93C] transition-all duration-300"
           style={{
-            width: `${Math.round((progress.completedModuleIds.length / LEARNING_MODULES.length) * 100)}%`,
+            width: `${Math.round((completedCount / LEARNING_MODULES.length) * 100)}%`,
           }}
         />
       </div>
@@ -295,7 +376,8 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
       {/* Module List */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {visibleModules.map((mod) => {
-          const done = progress.completedModuleIds.includes(mod.id);
+          const done = isLessonCompleted(progress, mod.id);
+          const moduleStatus = getLearningStatus(progress, mod.id);
           return (
             <button
               key={mod.id}
@@ -313,8 +395,10 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   </span>
                   {done ? (
                     <span className="inline-flex items-center gap-1 text-emerald-300 font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Done
+                      <CheckCircle2 className="w-3.5 h-3.5" /> {moduleStatus.mastered ? 'Mastered' : 'Completed'}
                     </span>
+                  ) : moduleStatus.opened ? (
+                    <span className="inline-flex items-center gap-1 text-sky-300">Opened</span>
                   ) : (
                     <span className="inline-flex items-center gap-1 tabular-nums">
                       <Clock className="w-3.5 h-3.5" /> {mod.estimatedMinutes} min
@@ -333,7 +417,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                 </span>
                 <span className="inline-flex items-center gap-1 text-[#E5A93C] font-medium shrink-0 ml-2">
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>{done ? 'Review' : 'Study'}</span>
+                  <span>{moduleStatus.mastered ? 'Mastered' : moduleStatus.understandingDemonstrated ? 'Understood' : done ? 'Review' : 'Study'}</span>
                 </span>
               </div>
             </button>

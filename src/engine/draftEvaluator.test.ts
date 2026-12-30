@@ -49,6 +49,13 @@ describe('draft evaluation transparency and context', () => {
     expect(evaluation.dataUncertaintyNote).toMatch(/provisional/i);
   });
 
+  it('keeps unknown Brawler IDs provisional and discloses that they were not scored', () => {
+    const evaluation = evaluateDraft('hard-rock-mine', [...blue, 'unknown-brawler'], red, assignments);
+    expect(evaluation.analysisStatus).toBe('provisional');
+    expect(evaluation.dataUncertaintyNote).toMatch(/unknown-brawler/i);
+    expect(evaluation.dataUncertaintyNote).toMatch(/excluded from profile scoring/i);
+  });
+
   it('changes lane matchups when assignments change', () => {
     const first = evaluateDraft('hard-rock-mine', blue, red, assignments);
     const changed = evaluateDraft('hard-rock-mine', blue, red, {

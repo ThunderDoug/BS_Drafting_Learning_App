@@ -4,9 +4,12 @@ import { LEARNING_MODULES } from '../data/modules';
 import { DIFFICULTY_META, GAME_MODES } from '../data/taxonomy';
 import { MAPS_BY_ID } from '../data/maps';
 import {
+  computeDecisionQuality,
   computeTopicDiagnostics,
   getRecommendedModuleIds,
   getRecurringMistakes,
+  getRetentionQueue,
+  isLessonCompleted,
 } from '../engine/storage';
 import { AppView, DifficultyLevel, PlayerProgress, SavedDraft } from '../types/domain';
 import { BrawlerPortrait } from '../components/BrawlerPortrait';
@@ -19,6 +22,7 @@ interface DashboardViewProps {
   onDeleteDraft: (draftId: string) => void;
   onResetProgress: () => void;
   onNavigate: (view: AppView) => void;
+  onOpenReasoningLab: (moduleId?: string, review?: boolean) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -29,17 +33,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onDeleteDraft,
   onResetProgress,
   onNavigate,
+  onOpenReasoningLab,
 }) => {
   const diagnostics = computeTopicDiagnostics(progress);
   const mistakes = getRecurringMistakes(progress);
   const recommended = getRecommendedModuleIds(progress);
+  const retentionQueue = getRetentionQueue(progress);
+  const completedCount = LEARNING_MODULES.filter((module) => isLessonCompleted(progress, module.id)).length;
+  const openedCount = LEARNING_MODULES.filter((module) => Boolean(progress.lessonProgress[module.id]?.openedAt)).length;
+  const understandingCount = LEARNING_MODULES.filter((module) => Boolean(progress.lessonProgress[module.id]?.understandingDemonstratedAt)).length;
+  const masteredCount = LEARNING_MODULES.filter((module) => Boolean(progress.lessonProgress[module.id]?.masteredAt)).length;
 
   const totalAttempts = progress.attempts.length;
-  const strongCount = progress.attempts.filter((a) => a.outcome === 'strong').length;
-  const viableCount = progress.attempts.filter((a) => a.outcome === 'viable').length;
-  const weightedAccuracy = totalAttempts
-    ? Math.round(((strongCount + viableCount * 0.8) / totalAttempts) * 100)
-    : null;
+  const currentAttempts = progress.attempts.filter((attempt) => !attempt.legacy).length;
+  const decisionQuality = computeDecisionQuality(progress);
+  const weightedAccuracy = decisionQuality.weightedAccuracy;
 
   const strengths = diagnostics.filter((d) => d.attempts > 0 && d.weightedAccuracy >= 75);
   const chronological = [...progress.attempts].reverse().slice(-14);
@@ -108,14 +116,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="p-5 rounded-xl bg-[#111826] border border-[#233044]">
           <div className="text-xs text-[#93A4BD]">Module completion</div>
           <div className="font-mono text-3xl font-semibold text-[#F8FAFC] tabular-nums mt-1">
-            {progress.completedModuleIds.length}/{LEARNING_MODULES.length}
+            {completedCount}/{LEARNING_MODULES.length}
           </div>
         </div>
         <div className="p-5 rounded-xl bg-[#111826] border border-[#233044]">
-          <div className="text-xs text-[#93A4BD]">Training attempts</div>
+          <div className="text-xs text-[#93A4BD]">Recorded challenge attempts</div>
           <div className="font-mono text-3xl font-semibold text-[#F8FAFC] tabular-nums mt-1">
             {totalAttempts}
           </div>
+          <div className="text-[11px] text-[#7588A3] mt-1">{currentAttempts} current · {totalAttempts - currentAttempts} migrated</div>
         </div>
         <div className="p-5 rounded-xl bg-[#111826] border border-[#233044]">
           <div className="text-xs text-[#93A4BD]">Reasoning quality</div>
@@ -130,6 +139,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      <section className="rounded-xl bg-[#111826] border border-[#233044] p-4 space-y-2" aria-label="Learning stage metrics">
+        <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+          <span className="text-[#C7D2E3]">Lessons opened <strong className="text-[#F8FAFC]">{openedCount}</strong></span>
+          <span className="text-[#C7D2E3]">Lessons completed <strong className="text-[#F8FAFC]">{completedCount}</strong></span>
+          <span className="text-[#C7D2E3]">Knowledge checks <strong className="text-[#F8FAFC]">{progress.knowledgeChecks.length}</strong></span>
+          <span className="text-[#C7D2E3]">Understanding demonstrated <strong className="text-[#F8FAFC]">{understandingCount}</strong></span>
+          <span className="text-[#C7D2E3]">Mastered <strong className="text-[#F8FAFC]">{masteredCount}</strong></span>
+        </div>
+        <p className="text-[11px] text-[#7588A3]">Opened, completed, knowledge check, understanding, and mastery are separate events.</p>
+      </section>
 
       {/* Topic Diagnostics & Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -227,6 +247,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5" aria-label="Retention and learning history">
+        <div className="rounded-xl bg-[#111826] border border-[#233044] p-5 space-y-3">
+          <h2 className="font-display text-2xl font-semibold text-[#E6ECF5]">Retention Reviews</h2>
+          {retentionQueue.length ? retentionQueue.map((review) => {
+            const module = LEARNING_MODULES.find((item) => item.id === review.moduleId);
+            return (
+              <button key={`${review.moduleId}-${review.topicId}`} type="button" onClick={() => onOpenReasoningLab(review.moduleId, true)} className="w-full text-left p-3 rounded-lg bg-[#0D1320] border border-amber-500/30 hover:border-amber-400 cursor-pointer">
+                <div className="text-sm font-semibold text-[#F8FAFC]">{module?.title ?? review.moduleId}</div>
+                <div className="text-xs text-amber-300 mt-1">Due {new Date(review.reviewDueAt).toLocaleString()} · open a reasoning review</div>
+              </button>
+            );
+          }) : <p className="text-xs text-[#93A4BD]">No reviews are due. Demonstrate understanding in Reasoning Lab to schedule one after 24 hours.</p>}
+        </div>
+        <div className="rounded-xl bg-[#111826] border border-[#233044] p-5 space-y-3">
+          <h2 className="font-display text-2xl font-semibold text-[#E6ECF5]">Milestones & History</h2>
+          {progress.milestones.length > 0 && <div className="flex flex-wrap gap-2">{progress.milestones.slice(-6).map((milestone) => <span key={milestone.id} className="px-2 py-1 rounded-md bg-emerald-950/25 border border-emerald-500/30 text-emerald-300 text-[11px]">{milestone.label}</span>)}</div>}
+          {progress.history.length ? (
+            <div className="space-y-2 max-h-48 overflow-y-auto">{[...progress.history].reverse().slice(0, 8).map((event) => <div key={event.id} className="text-xs border-b border-[#233044] pb-2 last:border-0"><span className="text-[#E5A93C]">{event.type.replaceAll('-', ' ')}</span><span className="text-[#93A4BD]"> · {new Date(event.timestamp).toLocaleString()}</span><div className="text-[#C7D2E3] mt-0.5">{event.detail}</div></div>)}</div>
+          ) : <p className="text-xs text-[#93A4BD]">Learning events will appear here as you use Academy and Reasoning Lab.</p>}
+        </div>
+      </section>
 
       {/* Recommended Next Modules */}
       <section className="space-y-3">
