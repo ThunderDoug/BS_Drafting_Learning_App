@@ -6,6 +6,13 @@ import { evaluateDraft } from '../engine/draftEvaluator';
 import { BrawlerPortrait } from '../components/BrawlerPortrait';
 import { BrawlerPicker } from '../components/BrawlerPickerModal';
 import { TacticalMapCanvas } from '../components/TacticalMapCanvas';
+import { LaneAssignmentEditor } from '../components/LaneAssignmentEditor';
+import {
+  LANE_LABELS,
+  createEmptyLaneAssignments,
+  removeBrawlerFromLanes,
+} from '../engine/lanes';
+import { LaneAssignments } from '../types/domain';
 
 interface AnalysisSeed {
   mapId: string;
@@ -13,6 +20,7 @@ interface AnalysisSeed {
   redPicks: string[];
   bansBlue?: string[];
   bansRed?: string[];
+  laneAssignments?: LaneAssignments;
 }
 
 interface AnalysisViewProps {
@@ -27,6 +35,10 @@ const CASE_STUDIES: { id: string; label: string; seed: AnalysisSeed }[] = [
       mapId: 'hard-rock-mine',
       bluePicks: ['gene', 'spike', 'sandy'],
       redPicks: ['rosa', 'poco', 'emz'],
+      laneAssignments: {
+        blue: { left: 'spike', mid: 'gene', right: 'sandy' },
+        red: { left: 'rosa', mid: 'poco', right: 'emz' },
+      },
     },
   },
   {
@@ -36,6 +48,10 @@ const CASE_STUDIES: { id: string; label: string; seed: AnalysisSeed }[] = [
       mapId: 'safe-zone',
       bluePicks: ['belle', 'brock', 'colette'],
       redPicks: ['colt', 'edgar', 'byron'],
+      laneAssignments: {
+        blue: { left: 'brock', mid: 'belle', right: 'colette' },
+        red: { left: 'edgar', mid: 'colt', right: 'byron' },
+      },
     },
   },
   {
@@ -45,6 +61,10 @@ const CASE_STUDIES: { id: string; label: string; seed: AnalysisSeed }[] = [
       mapId: 'belles-rock',
       bluePicks: ['piper', 'brock', 'buster'],
       redPicks: ['sprout', 'barley', 'belle'],
+      laneAssignments: {
+        blue: { left: 'brock', mid: 'piper', right: 'buster' },
+        red: { left: 'sprout', mid: 'barley', right: 'belle' },
+      },
     },
   },
 ];
@@ -54,31 +74,36 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
   const [mapId, setMapId] = useState<string>(defaultSeed.mapId);
   const [bluePicks, setBluePicks] = useState<string[]>(defaultSeed.bluePicks);
   const [redPicks, setRedPicks] = useState<string[]>(defaultSeed.redPicks);
+  const [laneAssignments, setLaneAssignments] = useState<LaneAssignments>(
+    () => defaultSeed.laneAssignments ?? createEmptyLaneAssignments()
+  );
   const [editingSlot, setEditingSlot] = useState<{ side: 'blue' | 'red'; idx: number } | null>(null);
 
   const map = MAPS_BY_ID[mapId] ?? CLEAN_MAPS[0];
   const evaluation = useMemo(
-    () => evaluateDraft(map.id, bluePicks, redPicks),
-    [map.id, bluePicks, redPicks]
+    () => evaluateDraft(map.id, bluePicks, redPicks, laneAssignments),
+    [map.id, bluePicks, redPicks, laneAssignments]
   );
 
   const loadSeed = (seed: AnalysisSeed) => {
     setMapId(seed.mapId);
     setBluePicks([...seed.bluePicks]);
     setRedPicks([...seed.redPicks]);
+    setLaneAssignments(seed.laneAssignments ?? createEmptyLaneAssignments());
     setEditingSlot(null);
   };
 
   const handleAssign = (brawlerId: string) => {
     if (!editingSlot) return;
-    if (editingSlot.side === 'blue') {
-      const next = [...bluePicks];
-      next[editingSlot.idx] = brawlerId;
-      setBluePicks(next.filter(Boolean));
-    } else {
-      const next = [...redPicks];
-      next[editingSlot.idx] = brawlerId;
-      setRedPicks(next.filter(Boolean));
+    const side = editingSlot.side;
+    const picks = side === 'blue' ? bluePicks : redPicks;
+    const previousId = picks[editingSlot.idx];
+    const next = [...picks];
+    next[editingSlot.idx] = brawlerId;
+    if (side === 'blue') setBluePicks(next);
+    else setRedPicks(next);
+    if (previousId) {
+      setLaneAssignments((current) => removeBrawlerFromLanes(current, side, previousId));
     }
     setEditingSlot(null);
   };
@@ -177,6 +202,13 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
         </div>
       </div>
 
+      <LaneAssignmentEditor
+        bluePicks={bluePicks}
+        redPicks={redPicks}
+        assignments={laneAssignments}
+        onChange={setLaneAssignments}
+      />
+
       {editingSlot && (
         <BrawlerPicker
           disabledIds={allUsed}
@@ -259,6 +291,37 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
                 </div>
               </div>
               <p className="text-xs text-[#93A4BD] leading-relaxed">{dim.summary}</p>
+              <div className="flex flex-wrap gap-2 text-[10px]">
+                <span className="px-2 py-0.5 rounded bg-[#0D1320] border border-[#233044] text-[#C7D2E3] capitalize">
+                  {dim.confidence} confidence
+                </span>
+                {dim.provisional && (
+                  <span className="px-2 py-0.5 rounded bg-amber-950/30 border border-amber-500/35 text-amber-300">
+                    Provisional
+                  </span>
+                )}
+              </div>
+              <details className="text-xs rounded-lg bg-[#0D1320] border border-[#233044] p-2.5">
+                <summary className="cursor-pointer text-[#93A4BD]">Score factors and missing information</summary>
+                <div className="mt-2 space-y-2">
+                  {dim.factors.map((f, index) => (
+                    <div key={`${f.label}-${index}`} className="space-y-0.5">
+                      <div className="font-medium text-[#D5DFEC]">
+                        {f.label}{' '}
+                        <span className="font-mono text-[#93A4BD]">
+                          Blue {f.blueContribution >= 0 ? '+' : ''}{f.blueContribution} · Red {f.redContribution >= 0 ? '+' : ''}{f.redContribution}
+                        </span>
+                      </div>
+                      <p className="text-[#93A4BD] leading-relaxed">{f.explanation}</p>
+                    </div>
+                  ))}
+                  {dim.missingInformation.length > 0 && (
+                    <ul className="list-disc pl-4 text-amber-200/80 space-y-1">
+                      {dim.missingInformation.map((item, index) => <li key={index}>{item}</li>)}
+                    </ul>
+                  )}
+                </div>
+              </details>
             </div>
           ))}
         </div>
@@ -272,7 +335,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
             {evaluation.lanePairings.map((lp) => (
               <div key={lp.lane} className="p-3.5 rounded-lg bg-[#0D1320] border border-[#233044] space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#E6ECF5]">{lp.lane}</span>
+                  <span className="text-xs font-semibold text-[#E6ECF5]">{LANE_LABELS[lp.lane]}</span>
                   <span
                     className={`text-xs font-medium ${
                       lp.edge === 'blue'
@@ -282,7 +345,13 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
                         : 'text-[#93A4BD]'
                     }`}
                   >
-                    {lp.edge === 'blue' ? 'Blue edge' : lp.edge === 'red' ? 'Red edge' : 'Even / Skill'}
+                    {lp.assessment === 'favorable'
+                      ? 'Blue favorable'
+                      : lp.assessment === 'unfavorable'
+                      ? 'Blue unfavorable / Red favorable'
+                      : lp.assessment === 'conditional'
+                      ? 'Conditional matchup'
+                      : 'Lane unassigned'}{lp.provisional ? ' · provisional' : ''}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -291,6 +360,15 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
                   <BrawlerPortrait brawlerId={lp.redId ?? ''} size="xs" />
                   <p className="text-xs text-[#C7D2E3] ml-1 leading-snug">{lp.explanation}</p>
                 </div>
+                <details className="text-[11px] text-[#93A4BD]">
+                  <summary className="cursor-pointer">Why this matchup?</summary>
+                  <ul className="mt-1.5 space-y-1 pl-4 list-disc">
+                    {lp.factors.map((f, index) => (
+                      <li key={index}>{f.label} ({f.contribution >= 0 ? '+' : ''}{f.contribution}): {f.explanation}</li>
+                    ))}
+                  </ul>
+                  <div className="mt-1 capitalize">Confidence: {lp.confidence}</div>
+                </details>
               </div>
             ))}
           </div>
@@ -302,7 +380,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
           </h3>
 
           <div className="space-y-2 text-xs">
-            <div className="font-semibold text-[#FCD34D]">Direct counter links detected</div>
+            <div className="font-semibold text-[#FCD34D]">Conditional counter relationships</div>
             {evaluation.counterLinks.length ? (
               evaluation.counterLinks.map((cl, i) => (
                 <div key={i} className="p-2.5 rounded-lg bg-[#0D1320] border border-[#233044] text-[#D5DFEC]">
@@ -311,6 +389,9 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ initialDraft }) => {
                   </span>{' '}
                   pressures{' '}
                   <span className="font-semibold">{BRAWLERS_BY_ID[cl.loser]?.name}</span>: {cl.reason}
+                  <div className="mt-1 text-[11px] text-[#93A4BD]">
+                    {cl.kind} · {cl.confidence} confidence · {cl.condition}
+                  </div>
                 </div>
               ))
             ) : (

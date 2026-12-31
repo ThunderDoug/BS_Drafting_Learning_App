@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import {
   AppView,
-  ChallengeAttempt,
   DifficultyLevel,
+  TopicId,
+  LaneAssignments,
   PlayerProgress,
   SavedDraft,
 } from './types/domain';
@@ -11,11 +12,16 @@ import {
   deleteSavedDraft,
   loadProgress,
   recordChallengeAttempt,
-  recordModuleComplete,
-  recordModuleQuiz,
+  recordKnowledgeCheck,
+  recordLessonCompleted,
+  recordLessonOpened,
+  recordReview,
+  recordUnderstanding,
   resetAllProgress,
   saveDraftRecord,
   setPreferredDifficulty,
+  ChallengeAttemptInput,
+  KnowledgeCheckInput,
 } from './engine/storage';
 import { HomeView } from './views/HomeView';
 import { AcademyView } from './views/AcademyView';
@@ -24,6 +30,7 @@ import { ChallengesView } from './views/ChallengesView';
 import { AnalysisView } from './views/AnalysisView';
 import { EncyclopediaView } from './views/EncyclopediaView';
 import { DashboardView } from './views/DashboardView';
+import { ReasoningLabView } from './views/ReasoningLabView';
 
 interface AnalysisSeed {
   mapId: string;
@@ -31,6 +38,7 @@ interface AnalysisSeed {
   redPicks: string[];
   bansBlue?: string[];
   bansRed?: string[];
+  laneAssignments?: LaneAssignments;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -39,6 +47,7 @@ const NAV_ITEMS: { id: AppView; label: string }[] = [
   { id: 'challenges', label: 'Challenges' },
   { id: 'analysis', label: 'Analysis' },
   { id: 'encyclopedia', label: 'Encyclopedia' },
+  { id: 'reasoning', label: 'Reasoning Lab' },
 ];
 
 export function App() {
@@ -47,28 +56,38 @@ export function App() {
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [academyModuleId, setAcademyModuleId] = useState<string | null>(null);
   const [analysisSeed, setAnalysisSeed] = useState<AnalysisSeed | null>(null);
+  const [reasoningContext, setReasoningContext] = useState<{ moduleId?: string; review: boolean }>({ review: false });
 
-  const navigate = (nextView: AppView, opts?: { moduleId?: string }) => {
+  const navigate = (nextView: AppView, opts?: { moduleId?: string; review?: boolean }) => {
     setView(nextView);
-    setAcademyModuleId(opts?.moduleId ?? null);
+    setAcademyModuleId(nextView === 'academy' ? opts?.moduleId ?? null : null);
+    if (nextView === 'reasoning') setReasoningContext({ moduleId: opts?.moduleId, review: opts?.review ?? false });
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCompleteModule = (moduleId: string) => {
-    setProgress((prev) => recordModuleComplete(prev, moduleId));
+    setProgress((prev) => recordLessonCompleted(prev, moduleId));
   };
 
-  const handleRecordQuiz = (
-    moduleId: string,
-    questionId: string,
-    outcome: 'strong' | 'viable' | 'weak'
-  ) => {
-    setProgress((prev) => recordModuleQuiz(prev, moduleId, questionId, outcome));
+  const handleOpenModule = (moduleId: string) => {
+    setProgress((prev) => recordLessonOpened(prev, moduleId));
   };
 
-  const handleRecordAttempt = (attempt: Omit<ChallengeAttempt, 'id' | 'timestamp'>) => {
+  const handleRecordKnowledgeCheck = (input: KnowledgeCheckInput) => {
+    setProgress((prev) => recordKnowledgeCheck(prev, input));
+  };
+
+  const handleRecordAttempt = (attempt: ChallengeAttemptInput) => {
     setProgress((prev) => recordChallengeAttempt(prev, attempt));
+  };
+
+  const handleRecordUnderstanding = (input: { moduleId: string; topicId: TopicId; score: number; timestamp?: string }) => {
+    setProgress((prev) => recordUnderstanding(prev, input));
+  };
+
+  const handleRecordReview = (input: { moduleId: string; topicId: TopicId; score: number; outcome: 'strong' | 'viable' | 'weak'; attemptedAt?: string }) => {
+    setProgress((prev) => recordReview(prev, input));
   };
 
   const handleSaveDraft = (draft: Omit<SavedDraft, 'id' | 'createdAt'>) => {
@@ -192,8 +211,10 @@ export function App() {
             key={academyModuleId ?? 'list'}
             progress={progress}
             initialModuleId={academyModuleId}
+            onOpenModule={handleOpenModule}
             onCompleteModule={handleCompleteModule}
-            onRecordQuiz={handleRecordQuiz}
+            onRecordKnowledgeCheck={handleRecordKnowledgeCheck}
+            onOpenReasoningLab={(moduleId) => navigate('reasoning', { moduleId })}
           />
         )}
         {view === 'simulator' && (
@@ -202,11 +223,23 @@ export function App() {
         {view === 'challenges' && <ChallengesView onRecordAttempt={handleRecordAttempt} />}
         {view === 'analysis' && (
           <AnalysisView
-            key={analysisSeed ? `${analysisSeed.mapId}-${analysisSeed.bluePicks.join(',')}-${analysisSeed.redPicks.join(',')}` : 'default'}
+            key={analysisSeed ? `${analysisSeed.mapId}-${analysisSeed.bluePicks.join(',')}-${analysisSeed.redPicks.join(',')}-${JSON.stringify(analysisSeed.laneAssignments ?? {})}` : 'default'}
             initialDraft={analysisSeed}
           />
         )}
         {view === 'encyclopedia' && <EncyclopediaView />}
+        {view === 'reasoning' && (
+          <ReasoningLabView
+            key={`${reasoningContext.moduleId ?? 'all'}-${reasoningContext.review}`}
+            progress={progress}
+            initialModuleId={reasoningContext.moduleId}
+            initialReviewMode={reasoningContext.review}
+            onRecordAttempt={handleRecordAttempt}
+            onRecordUnderstanding={handleRecordUnderstanding}
+            onRecordReview={handleRecordReview}
+            onClose={() => navigate('dashboard')}
+          />
+        )}
         {view === 'dashboard' && (
           <DashboardView
             progress={progress}
@@ -219,11 +252,13 @@ export function App() {
                 redPicks: draft.redPicks,
                 bansBlue: draft.bansBlue,
                 bansRed: draft.bansRed,
+                laneAssignments: draft.laneAssignments,
               })
             }
             onDeleteDraft={handleDeleteDraft}
             onResetProgress={handleReset}
             onNavigate={navigate}
+            onOpenReasoningLab={(moduleId, review) => navigate('reasoning', { moduleId, review })}
           />
         )}
       </main>

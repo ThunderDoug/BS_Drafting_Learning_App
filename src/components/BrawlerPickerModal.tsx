@@ -124,6 +124,9 @@ export const BrawlerPicker: React.FC<BrawlerPickerProps> = ({
           </div>
         )}
       </div>
+      <p className="text-[11px] text-[#7588A3] leading-relaxed">
+        Draft scoring uses detailed profiles only. Additional roster references remain available in the Encyclopedia with unknown tactical fields.
+      </p>
     </div>
   );
 };

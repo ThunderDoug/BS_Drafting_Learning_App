@@ -6,6 +6,7 @@ import { TRAINING_CHALLENGES } from '../data/challenges';
 import { BRAWLERS } from '../data/brawlers';
 import { CLEAN_MAPS } from '../data/maps';
 import heroTacticalArena from '../assets/images/hero_tactical_arena_1798647459025.jpg';
+import { computeDecisionQuality, isLessonCompleted } from '../engine/storage';
 
 interface HomeViewProps {
   progress: PlayerProgress;
@@ -15,10 +16,9 @@ interface HomeViewProps {
 export const HomeView: React.FC<HomeViewProps> = ({ progress, onNavigate }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
-  const completedCount = progress.completedModuleIds.length;
-  const totalAttempts = progress.attempts.length;
-  const strongOrViable = progress.attempts.filter((a) => a.outcome !== 'weak').length;
-  const accuracy = totalAttempts ? Math.round((strongOrViable / totalAttempts) * 100) : null;
+  const completedCount = LEARNING_MODULES.filter((module) => isLessonCompleted(progress, module.id)).length;
+  const decisionQuality = computeDecisionQuality(progress);
+  const accuracy = decisionQuality.weightedAccuracy;
 
   const pillars = [
     {
@@ -183,7 +183,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ progress, onNavigate }) => {
               </div>
               <div className="p-3 rounded-lg bg-[#0D1320] border border-[#233044]">
                 <div className="font-mono text-2xl font-semibold text-[#E6ECF5] tabular-nums">
-                  {totalAttempts}
+                  {decisionQuality.attempts}
                 </div>
                 <div className="text-[11px] text-[#93A4BD] mt-0.5">Drills logged</div>
               </div>

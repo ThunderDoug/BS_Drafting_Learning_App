@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, XCircle, Shuffle, ArrowRight } from 'lucide-react';
 import { TRAINING_CHALLENGES } from '../data/challenges';
 import { BRAWLERS_BY_ID } from '../data/brawlers';
@@ -15,10 +15,31 @@ import { BrawlerPortrait } from '../components/BrawlerPortrait';
 import { BrawlerPicker } from '../components/BrawlerPickerModal';
 import { TacticalMapCanvas } from '../components/TacticalMapCanvas';
 import { FeedbackPanel } from '../components/FeedbackPanel';
+import { ChallengeAttemptInput } from '../engine/storage';
 
 interface ChallengesViewProps {
-  onRecordAttempt: (attempt: Omit<ChallengeAttempt, 'id' | 'timestamp'>) => void;
+  onRecordAttempt: (attempt: ChallengeAttemptInput) => void;
 }
+
+function correctnessFor(outcome: 'strong' | 'viable' | 'weak'): ChallengeAttempt['correctness'] {
+  return outcome === 'strong' ? 'correct' : outcome === 'viable' ? 'viable' : 'incorrect';
+}
+
+function newAttemptKey(challengeId: string, stage: 1 | 2, answer: string): string {
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${challengeId}:${stage}:${answer}:${random}`;
+}
+
+const CHALLENGE_TYPE_FILTERS: ChallengeType[] = [
+  'pick-best',
+  'find-mistake',
+  'counter-opponent',
+  'build-comp',
+  'adapt-strategy',
+  'predict-outcome',
+];
 
 const TYPE_META: Record<ChallengeType, { label: string; short: string }> = {
   'pick-best': { label: 'Pick the Best Option', short: 'Pick Best' },
@@ -27,6 +48,7 @@ const TYPE_META: Record<ChallengeType, { label: string; short: string }> = {
   'build-comp': { label: 'Build a Composition', short: 'Build Comp' },
   'adapt-strategy': { label: 'Adapt Your Strategy', short: 'Adapt' },
   'predict-outcome': { label: 'Predict the Outcome', short: 'Predict' },
+  'reasoning-exercise': { label: 'Strategic Reasoning Exercise', short: 'Reasoning' },
 };
 
 export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt }) => {
@@ -34,8 +56,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
   const [diffFilter, setDiffFilter] = useState<DifficultyLevel | 'all'>('all');
   const [activeId, setActiveId] = useState<string | null>(null);
 
-  // Runner states
+  // Runner states. Selection is deliberately separate from submission.
   const [selectedOpt, setSelectedOpt] = useState<ChallengeOption | null>(null);
+  const [submittedOpt, setSubmittedOpt] = useState<ChallengeOption | null>(null);
   const [adaptStage, setAdaptStage] = useState<1 | 2>(1);
   const [adaptS1Feedback, setAdaptS1Feedback] = useState<StructuredFeedback | null>(null);
   const [buildSelection, setBuildSelection] = useState<string[]>([]);
@@ -43,6 +66,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
     feedback: StructuredFeedback;
     ruleResults: { label: string; pass: boolean; note: string }[];
   } | null>(null);
+  const optionLock = useRef(false);
+  const buildLock = useRef(false);
 
   const filtered = useMemo(() => {
     return TRAINING_CHALLENGES.filter((c) => {
@@ -57,54 +82,69 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
     [activeId]
   );
 
+  const resetOptionSubmission = () => {
+    optionLock.current = false;
+    setSelectedOpt(null);
+    setSubmittedOpt(null);
+    if (active?.type === 'adapt-strategy' && adaptStage === 1) setAdaptS1Feedback(null);
+  };
+
   const openChallenge = (id: string) => {
     setActiveId(id);
-    setSelectedOpt(null);
+    resetOptionSubmission();
     setAdaptStage(1);
     setAdaptS1Feedback(null);
     setBuildSelection([]);
     setBuildFeedback(null);
+    buildLock.current = false;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleChooseOption = (opt: ChallengeOption) => {
-    if (!active) return;
+    if (!active || submittedOpt || optionLock.current) return;
     setSelectedOpt(opt);
+  };
 
-    if (active.type === 'adapt-strategy' && adaptStage === 1) {
-      setAdaptS1Feedback(opt.feedback);
-      return;
-    }
-
+  const handleSubmitOption = () => {
+    if (!active || !selectedOpt || submittedOpt || optionLock.current) return;
+    optionLock.current = true;
+    const option = selectedOpt;
+    const attemptKey = newAttemptKey(active.id, adaptStage, option.id);
     onRecordAttempt({
       challengeId: active.id,
       challengeType: active.type,
       difficulty: active.difficulty,
-      topics: opt.topicTags.length ? opt.topicTags : active.topics,
-      outcome: opt.outcome,
-      mistakeTag: opt.mistakeTag,
-      summary: `${active.title}: ${opt.label}`,
+      topics: option.topicTags.length ? option.topicTags : active.topics,
+      outcome: option.outcome,
+      correctness: correctnessFor(option.outcome),
+      selectedAnswer: option.id,
+      selectedAnswerLabel: option.label,
+      explanation: option.feedback,
+      explanationShown: option.feedback.generalLesson,
+      attemptKey,
+      stage: adaptStage,
+      mistakeTag: option.mistakeTag,
+      summary: `${active.title}: ${option.label}`,
     });
+    setSubmittedOpt(option);
+    if (active.type === 'adapt-strategy' && adaptStage === 1) setAdaptS1Feedback(option.feedback);
   };
 
   const handleEvaluateBuild = () => {
-    if (!active?.buildTarget) return;
+    if (!active?.buildTarget || buildFeedback || buildLock.current) return;
+    if (buildSelection.length !== active.buildTarget.teamSize) return;
+    buildLock.current = true;
     const rules = active.buildTarget.evaluativeRules.map((r) => {
       const pass = r.check(buildSelection);
-      return {
-        label: r.label,
-        pass,
-        note: pass ? r.correctNote : r.missNote,
-      };
+      return { label: r.label, pass, note: pass ? r.correctNote : r.missNote };
     });
     const passCount = rules.filter((r) => r.pass).length;
-    const outcome: 'strong' | 'viable' | 'weak' =
+    const result: 'strong' | 'viable' | 'weak' =
       passCount === rules.length ? 'strong' : passCount >= rules.length - 1 ? 'viable' : 'weak';
-
     const names = buildSelection.map((id) => BRAWLERS_BY_ID[id]?.name ?? id).join(' + ');
     const fb: StructuredFeedback = {
       yourDecision: `Built team: ${names}.`,
-      outcome,
+      outcome: result,
       identifiedCorrectly: rules.filter((r) => r.pass).map((r) => r.note).length
         ? rules.filter((r) => r.pass).map((r) => r.note)
         : ['Started organizing a three-slot roster for the map.'],
@@ -112,9 +152,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
         ? rules.filter((r) => !r.pass).map((r) => r.note)
         : ['All core structural checks satisfied—focus on lane swaps and in-game execution.'],
       whyItMatters:
-        outcome === 'strong'
+        result === 'strong'
           ? 'Your composition balances map geometry, objective duties, and resilience against common counters.'
-          : outcome === 'viable'
+          : result === 'viable'
           ? 'Your composition works with small trade-offs—you will need intentional lane play to protect the missing check.'
           : 'Leaving multiple structural gaps forces teammates to outplay unfavorable matchups from kickoff.',
       alternativeDecisions: active.buildTarget.exampleGoodComps.map(
@@ -122,15 +162,21 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
       ),
       generalLesson: active.buildTarget.generalLesson,
     };
-
     setBuildFeedback({ feedback: fb, ruleResults: rules });
     onRecordAttempt({
       challengeId: active.id,
       challengeType: active.type,
       difficulty: active.difficulty,
       topics: active.topics,
-      outcome,
-      mistakeTag: outcome === 'weak' ? 'Imbalanced team composition' : undefined,
+      outcome: result,
+      correctness: correctnessFor(result),
+      selectedAnswer: buildSelection.join(','),
+      selectedAnswerLabel: names,
+      explanation: fb,
+      explanationShown: fb.generalLesson,
+      attemptKey: newAttemptKey(active.id, 1, buildSelection.join(',')),
+      stage: 1,
+      mistakeTag: result === 'weak' ? 'Imbalanced team composition' : undefined,
       summary: `${active.title}: ${names}`,
     });
   };
@@ -238,20 +284,35 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setBuildSelection((prev) => prev.filter((x) => x !== id))}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0D1320] border border-[#3B82F6]/45 text-xs text-[#E6ECF5] hover:border-rose-400 cursor-pointer"
+                        onClick={() => {
+                          if (!buildFeedback) setBuildSelection((prev) => prev.filter((x) => x !== id));
+                        }}
+                        disabled={Boolean(buildFeedback)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0D1320] border border-[#3B82F6]/45 text-xs text-[#E6ECF5] hover:border-rose-400 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         <span>{BRAWLERS_BY_ID[id]?.name}</span>
                         <span className="text-[#93A4BD]">×</span>
                       </button>
                     ))}
-                    {buildSelection.length === active.buildTarget.teamSize && (
+                    {buildSelection.length === active.buildTarget.teamSize && !buildFeedback && (
                       <button
                         type="button"
                         onClick={handleEvaluateBuild}
                         className="px-4 py-1.5 rounded-lg bg-[#E5A93C] hover:bg-[#F0BC56] text-[#0B0F17] text-xs font-semibold cursor-pointer"
                       >
-                        Evaluate Team
+                        Submit Team
+                      </button>
+                    )}
+                    {buildFeedback && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          buildLock.current = false;
+                          setBuildFeedback(null);
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-[#192438] border border-[#2E4266] text-[#E6ECF5] text-xs font-semibold cursor-pointer"
+                      >
+                        Edit Team / Retry
                       </button>
                     )}
                   </div>
@@ -261,9 +322,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
                   <BrawlerPicker
                     disabledIds={[...active.bans, ...buildSelection]}
                     onSelect={(id) => {
-                      if (buildSelection.length < active.buildTarget!.teamSize) {
+                      if (!buildFeedback && buildSelection.length < active.buildTarget!.teamSize) {
                         setBuildSelection((prev) => [...prev, id]);
-                        setBuildFeedback(null);
                       }
                     }}
                     title="Pick a Brawler for your trio"
@@ -280,7 +340,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
                       key={opt.id}
                       type="button"
                       onClick={() => handleChooseOption(opt)}
-                      className={`w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      disabled={Boolean(submittedOpt)}
+                      className={`w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-80 ${
                         isChosen
                           ? 'bg-[#E5A93C]/12 border-[#E5A93C] text-[#F8FAFC]'
                           : 'bg-[#111826] border-[#233044] text-[#D5DFEC] hover:border-[#496188] hover:bg-[#161F31]'
@@ -299,6 +360,29 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
                     </button>
                   );
                 })}
+                {selectedOpt && !submittedOpt && (
+                  <div className="flex items-center justify-between gap-3 pt-2">
+                    <span className="text-xs text-[#93A4BD]">Selected: {selectedOpt.label}</span>
+                    <button
+                      type="button"
+                      onClick={handleSubmitOption}
+                      className="px-5 py-2.5 rounded-lg bg-[#E5A93C] hover:bg-[#F0BC56] text-[#0B0F17] text-sm font-semibold cursor-pointer"
+                    >
+                      Submit Answer
+                    </button>
+                  </div>
+                )}
+                {submittedOpt && (
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={resetOptionSubmission}
+                      className="px-4 py-2 rounded-lg bg-[#192438] border border-[#2E4266] text-[#E6ECF5] text-xs font-semibold cursor-pointer"
+                    >
+                      Try Again (new attempt)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -313,7 +397,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
                 type="button"
                 onClick={() => {
                   setAdaptStage(2);
-                  setSelectedOpt(null);
+                  resetOptionSubmission();
+                  setAdaptS1Feedback(null);
                 }}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#E5A93C] hover:bg-[#F0BC56] text-[#0B0F17] text-sm font-semibold cursor-pointer"
               >
@@ -324,10 +409,10 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
           </div>
         )}
 
-        {((active.type !== 'adapt-strategy' && selectedOpt) ||
-          (active.type === 'adapt-strategy' && adaptStage === 2 && selectedOpt)) && (
+        {((active.type !== 'adapt-strategy' && submittedOpt) ||
+          (active.type === 'adapt-strategy' && adaptStage === 2 && submittedOpt)) && (
           <div className="space-y-4">
-            <FeedbackPanel feedback={selectedOpt!.feedback} />
+            <FeedbackPanel feedback={submittedOpt!.feedback} />
             <div className="flex justify-end">
               <button
                 type="button"
@@ -407,7 +492,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ onRecordAttempt 
           >
             All Formats
           </button>
-          {(Object.keys(TYPE_META) as ChallengeType[]).map((t) => (
+          {CHALLENGE_TYPE_FILTERS.map((t) => (
             <button
               key={t}
               type="button"
